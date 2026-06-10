@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>水果接接樂</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #FFF8ED;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', 'Microsoft JhengHei', sans-serif;
+    user-select: none;
+  }
+
+  h1 {
+    font-size: 28px;
+    font-weight: 600;
+    color: #412402;
+    margin-bottom: 12px;
+    letter-spacing: 2px;
+  }
+
+  #hud {
+    display: flex;
+    gap: 24px;
+    align-items: center;
+    margin-bottom: 10px;
+    width: 480px;
+  }
+
+  .stat {
+    font-size: 15px;
+    font-weight: 500;
+    color: #412402;
+  }
+
+  .stat span {
+    color: #BA7517;
+    font-weight: 600;
+  }
+
+  #pauseBtn {
+    margin-left: auto;
+    font-size: 14px;
+    padding: 5px 16px;
+    border-radius: 20px;
+    border: 1.5px solid #FAC775;
+    background: #FAEEDA;
+    color: #633806;
+    cursor: pointer;
+    font-weight: 500;
+    transition: background 0.15s;
+  }
+
+  #pauseBtn:hover { background: #FAC775; }
+
+  #canvasWrap {
+    position: relative;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 4px 24px rgba(186,117,23,0.15);
+  }
+
+  #gameCanvas {
+    display: block;
+    background: linear-gradient(180deg, #FFF9EE 0%, #FFF1D6 100%);
+    cursor: none;
+  }
+
+  #overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 480px; height: 400px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 249, 238, 0.93);
+    gap: 10px;
+  }
+
+  #overlay .big-emoji { font-size: 56px; line-height: 1; }
+
+  #overlay h2 {
+    font-size: 26px;
+    font-weight: 600;
+    color: #412402;
+  }
+
+  #overlay p {
+    font-size: 15px;
+    color: #633806;
+    text-align: center;
+  }
+
+  #overlay .hint {
+    font-size: 13px;
+    color: #854F0B;
+    background: #FAEEDA;
+    padding: 6px 14px;
+    border-radius: 20px;
+  }
+
+  #overlay button {
+    margin-top: 10px;
+    padding: 11px 36px;
+    font-size: 16px;
+    font-weight: 600;
+    background: #FAC775;
+    border: none;
+    border-radius: 24px;
+    color: #412402;
+    cursor: pointer;
+    transition: transform 0.1s, background 0.15s;
+    letter-spacing: 1px;
+  }
+
+  #overlay button:hover {
+    background: #EF9F27;
+    transform: scale(1.04);
+  }
+
+  #tips {
+    margin-top: 10px;
+    font-size: 13px;
+    color: #BA7517;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<h1>🍓 水果接接樂</h1>
+
+<div id="hud">
+  <div class="stat">分數 <span id="scoreDisp">0</span></div>
+  <div class="stat">生命 <span id="livesDisp">❤️❤️❤️</span></div>
+  <div class="stat">等級 <span id="levelDisp">1</span></div>
+  <button id="pauseBtn" onclick="togglePause()">暫停</button>
+</div>
+
+<div id="canvasWrap">
+  <canvas id="gameCanvas" width="480" height="400"></canvas>
+  <div id="overlay">
+    <div class="big-emoji">🍓</div>
+    <h2>水果接接樂</h2>
+    <p>移動滑鼠（或手指）控制籃子<br>接住水果得分！</p>
+    <div class="hint">⚠️ 避開炸彈 💣，接到會扣一條命</div>
+    <button onclick="startGame()">開始遊戲</button>
+  </div>
+</div>
+
+<p id="tips">移動滑鼠控制籃子位置 ・ 手機可用手指滑動</p>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+
+const FRUITS = ['🍓','🍊','🍋','🍇','🍉','🍑','🥝','🍍','🫐','🍒'];
+const W = 480, H = 400;
+
+let state = 'idle';
+let score = 0, lives = 3, level = 1;
+let paused = false;
+let basket = { x: W / 2, w: 70, h: 36, y: H - 50 };
+let items = [];
+let particles = [];
+let spawnTimer = 0, spawnInterval = 90;
+let frameCount = 0;
+let rafId = null;
+
+// ── Input ──────────────────────────────────────────
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  basket.x = Math.max(basket.w / 2, Math.min(W - basket.w / 2, e.clientX - r.left));
+});
+
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const r = canvas.getBoundingClientRect();
+  basket.x = Math.max(basket.w / 2, Math.min(W - basket.w / 2, e.touches[0].clientX - r.left));
+}, { passive: false });
+
+// ── Game logic ─────────────────────────────────────
+function startGame() {
+  score = 0; lives = 3; level = 1;
+  items = []; particles = [];
+  spawnInterval = 90; spawnTimer = 0; frameCount = 0;
+  paused = false;
+  state = 'playing';
+  overlay.style.display = 'none';
+  document.getElementById('pauseBtn').textContent = '暫停';
+  updateHUD();
+  cancelAnimationFrame(rafId);
+  loop();
+}
+
+function togglePause() {
+  if (state !== 'playing') return;
+  paused = !paused;
+  document.getElementById('pauseBtn').textContent = paused ? '繼續' : '暫停';
+  if (!paused) loop();
+}
+
+function spawnItem() {
+  const bombChance = Math.min(0.15 + level * 0.02, 0.35);
+  const isBomb = Math.random() < bombChance;
+  const emoji = isBomb ? '💣' : FRUITS[Math.floor(Math.random() * FRUITS.length)];
+  const speed = 2 + level * 0.4 + Math.random() * 1.5;
+  items.push({
+    x: 30 + Math.random() * (W - 60),
+    y: -24, vy: speed,
+    emoji, isBomb,
+    size: 28 + Math.random() * 8,
+    rotDir: Math.random() < 0.5 ? 1 : -1
+  });
+}
+
+function addParticles(x, y, color) {
+  for (let i = 0; i < 10; i++) {
+    const angle = (Math.PI * 2 / 10) * i;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * (2 + Math.random() * 3),
+      vy: Math.sin(angle) * (2 + Math.random() * 3),
+      life: 28, maxLife: 28, color,
+      r: 3 + Math.random() * 3
+    });
+  }
+}
+
+function updateHUD() {
+  document.getElementById('scoreDisp').textContent = score;
+  const h = Math.max(0, lives);
+  document.getElementById('livesDisp').textContent = '❤️'.repeat(h) + '🖤'.repeat(Math.max(0, 3 - h));
+  document.getElementById('levelDisp').textContent = level;
+}
+
+function gameOver() {
+  state = 'over';
+  cancelAnimationFrame(rafId);
+  overlay.style.display = 'flex';
+  overlay.innerHTML = `
+    <div class="big-emoji">😢</div>
+    <h2>遊戲結束！</h2>
+    <p>最終分數：<strong>${score}</strong> 分</p>
+    <p style="font-size:14px;color:#854F0B">達到等級 ${level}</p>
+    <button onclick="startGame()">再玩一次</button>
+  `;
+}
+
+// ── Render ─────────────────────────────────────────
+function loop() {
+  if (paused || state !== 'playing') return;
+  rafId = requestAnimationFrame(loop);
+  ctx.clearRect(0, 0, W, H);
+  frameCount++;
+
+  // Spawn
+  spawnTimer++;
+  if (spawnTimer >= spawnInterval) {
+    spawnItem();
+    spawnTimer = 0;
+    spawnInterval = Math.max(28, spawnInterval - 0.4);
+  }
+
+  // Level up
+  const newLevel = 1 + Math.floor(score / 60);
+  if (newLevel !== level) { level = newLevel; updateHUD(); }
+
+  // Draw items
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    it.y += it.vy;
+
+    // Collision with basket
+    const bx = basket.x - basket.w / 2;
+    const by = basket.y;
+    const hit = it.x > bx && it.x < bx + basket.w
+              && it.y + it.size / 2 > by && it.y < by + basket.h + 8;
+
+    if (hit) {
+      if (it.isBomb) {
+        lives--; updateHUD();
+        addParticles(it.x, it.y, '#E24B4A');
+        items.splice(i, 1);
+        if (lives <= 0) { gameOver(); return; }
+      } else {
+        score += 10; updateHUD();
+        addParticles(it.x, it.y, '#FAC775');
+        items.splice(i, 1);
+      }
+      continue;
+    }
+
+    if (it.y > H + 20) { items.splice(i, 1); continue; }
+
+    ctx.save();
+    ctx.translate(it.x, it.y);
+    ctx.rotate(it.rotDir * 0.04 * frameCount);
+    ctx.font = `${it.size}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(it.emoji, 0, 0);
+    ctx.restore();
+  }
+
+  // Draw particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    ctx.globalAlpha = p.life / p.maxLife;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Draw basket
+  const bx = basket.x - basket.w / 2;
+  const by = basket.y;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(bx + 4, by);
+  ctx.lineTo(bx + basket.w - 4, by);
+  ctx.lineTo(bx + basket.w - 10, by + basket.h);
+  ctx.lineTo(bx + 10, by + basket.h);
+  ctx.closePath();
+  ctx.fillStyle = '#FAC775';
+  ctx.fill();
+  ctx.strokeStyle = '#BA7517';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Basket rim highlight
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(bx + basket.w, by);
+  ctx.strokeStyle = '#EF9F27';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  ctx.font = '22px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🧺', basket.x, by + basket.h / 2);
+  ctx.restore();
+
+  // Top fade
+  const fade = ctx.createLinearGradient(0, 0, 0, 32);
+  fade.addColorStop(0, 'rgba(255,249,238,0.7)');
+  fade.addColorStop(1, 'rgba(255,249,238,0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, W, 32);
+}
+</script>
+</body>
+</html>
